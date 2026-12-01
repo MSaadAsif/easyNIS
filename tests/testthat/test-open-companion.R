@@ -76,3 +76,31 @@ test_that("bad companion keys and wrong annual files fail before collection", {
   expect_error(nis_join_companion(core, wrong_year, "severity", FLAG), "physical `YEAR` values conflict")
   expect_error(nis_join_companion(core, core_path, "severity", FLAG), "separate")
 })
+test_that("a companion enriches a saved cohort without changing its membership", {
+  path <- withr::local_tempdir()
+  core <- nis_open(nis_example(2020L))
+  saved_path <- file.path(path, "saved[cohort]")
+  nis_write_cohort(core, AGE >= 18, saved_path, keep = c(KEY_NIS, AGE))
+  saved <- nis_open(saved_path, check_release = FALSE)
+  severity <- file.path(path, "severity", "NIS_2020.parquet")
+  keys <- saved |>
+    dplyr::filter(.in_cohort) |>
+    dplyr::distinct(KEY_NIS) |>
+    dplyr::collect()
+  write_duckdb_parquet(dplyr::mutate(keys, FLAG = 1L), severity)
+
+  joined <- nis_join_companion(saved, dirname(severity), "severity", FLAG)
+  design <- nis_design(joined, keep = c(KEY_NIS, AGE, FLAG))
+  before <- nis_design(saved, keep = c(KEY_NIS, AGE))$variables
+  after <- design$variables
+  expect_equal(
+    dplyr::arrange(after[c("KEY_NIS", "AGE")], KEY_NIS),
+    dplyr::arrange(before[c("KEY_NIS", "AGE")], KEY_NIS)
+  )
+  expect_true(all(design$variables$FLAG == 1L))
+  expect_error(nis_design(joined, TRUE, keep = AGE), "Omit `cohort`")
+  expect_setequal(
+    nis_open_source_paths(joined),
+    c(nis_open_source_paths(saved), normalizePath(severity, winslash = "/"))
+  )
+})

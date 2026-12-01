@@ -83,3 +83,16 @@ test_that("lazy lonely-PSU options match survey on sampled and domain singletons
     suppressWarnings(survey::svytotal(~LOS, subset(reference, HOSP_NIS <= 5L)))
   )
 })
+test_that("survey domain degrees of freedom validate the original hospital roster", {
+  path <- withr::local_tempdir()
+  write_duckdb_parquet(
+    data.frame(YEAR = 2020L, HOSP_NIS = 1L, NIS_STRATUM = 1:2, DISCWT = 1),
+    file.path(path, "NIS_2020.parquet")
+  )
+  design <- nis_survey(nis_open(path, check_release = FALSE))
+  expect_error(survey::degf(design), "Each hospital must map to one stratum")
+  expect_error(
+    survey::degf(dplyr::filter(design, NIS_STRATUM == 1L)),
+    "Each hospital must map to one stratum"
+  )
+})

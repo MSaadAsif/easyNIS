@@ -13,11 +13,15 @@ nis_study_model_input_status <- function(data, outcome, exposure) {
   NULL
 }
 
-nis_study_formula_status <- function(data, formula) {
-  model_frame <- tryCatch(
+nis_study_model_frame <- function(data, formula) {
+  tryCatch(
     stats::model.frame(formula, data = data, na.action = stats::na.omit, drop.unused.levels = TRUE),
     error = function(error) error
   )
+}
+
+nis_study_formula_status <- function(data, formula) {
+  model_frame <- nis_study_model_frame(data, formula)
   if (inherits(model_frame, "error")) {
     return(list(
       status = paste(

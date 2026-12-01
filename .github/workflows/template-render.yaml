@@ -58,10 +58,18 @@ jobs:
         with:
           extra-packages: any::xml2
           needs: check
-      - name: Create and render a synthetic study
-        run: Rscript --vanilla .agents/skills/verify/drive.R study-ci
-      - name: Verify rare-cohort disclosure in the report
-        run: Rscript --vanilla .agents/skills/verify/drive.R study-small
+      - name: Verify the generated study and rare-cohort disclosure
+        shell: bash
+        run: |
+          mkdir -p local/loop/verification
+          Rscript --vanilla .agents/skills/verify/drive.R study-ci &
+          study_ci=$!
+          Rscript --vanilla .agents/skills/verify/drive.R study-small &
+          study_small=$!
+          status=0
+          wait "$study_ci" || status=1
+          wait "$study_small" || status=1
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

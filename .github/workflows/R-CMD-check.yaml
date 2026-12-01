@@ -23,11 +23,12 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - {os: windows-latest, r: 'release'}
-          - {os: macos-latest, r: 'release'}
-          - {os: ubuntu-latest, r: 'release'}
+          - {os: windows-latest, r: 'release', test-workers: 4}
+          - {os: macos-latest, r: 'release', test-workers: 3}
+          - {os: ubuntu-latest, r: 'release', test-workers: 4}
     env:
       R_KEEP_PKG_SOURCE: yes
+      TESTTHAT_CPUS: ${{ matrix.config.test-workers }}
     steps:
       - uses: actions/checkout@v4
       - name: Skip optional Ubuntu system packages
@@ -55,7 +56,11 @@ jobs:
         shell: Rscript {0}
       - uses: r-lib/actions/check-r-package@v2
         with:
-          args: 'c("--no-manual", "--as-cran")'
+          # The build renders the shipped vignettes. Scheduled and manual checks also re-run them.
+          args: >-
+            c("--no-manual", "--as-cran",
+              if (Sys.getenv("GITHUB_EVENT_NAME") %in% c("pull_request", "push"))
+                c("--no-vignettes", "--no-build-vignettes"))
           error-on: '"note"'
 
   # Keep the required check names visible on PRs when compatibility jobs are skipped.

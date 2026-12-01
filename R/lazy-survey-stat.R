@@ -59,7 +59,8 @@ nis_survey_sums <- function(design, formula, statistic, na.rm, by = NULL) {
   if (!length(outcomes_sql)) {
     nis_survey_unsupported("Estimation without any outcome levels")
   }
-  roster <- nis_survey_roster(design)
+  domain <- if (length(g) && length(design$domain)) query
+  roster <- nis_survey_roster(design, domain)
   data <- nis_survey_aggregate(design, source, outcomes_sql, g, statistic, na.rm)
   if (any(data$bad_w > 0)) {
     cli::cli_abort("Analysis weights must be finite and positive.")
@@ -73,15 +74,7 @@ nis_survey_sums <- function(design, formula, statistic, na.rm, by = NULL) {
   }
   names(group_keys) <- vapply(groups, deparse1, character(1))
   domain_psu <- if (length(g)) {
-    rows <- nis_survey_get(
-      design,
-      sprintf(
-        "SELECT DISTINCT %s FROM %s WHERE inside",
-        paste(.nis_survey_keys, collapse = ", "),
-        source
-      )
-    )
-    vctrs::vec_match(rows, roster[.nis_survey_keys])
+    if (is.null(domain)) seq_len(nrow(roster)) else which(roster$inside)
   }
   list(data = data, roster = roster, labels = names(outcomes_sql), groups = group_keys, domain_psu = domain_psu)
 }

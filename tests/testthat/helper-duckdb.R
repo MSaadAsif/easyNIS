@@ -23,7 +23,7 @@ write_duckdb_parquet <- local({
 
 open_duckdb_dataset <- function(path, .env = parent.frame()) {
   sources <- list.files(path, pattern = "[.]parquet$", recursive = TRUE, full.names = TRUE)
-  con <- nis_duckdb_connect()
+  con <- nis_duckdb_connect(config = list(threads = "1"))
   withr::defer(
     {
       if (DBI::dbIsValid(con)) DBI::dbDisconnect(con, shutdown = TRUE)
@@ -47,7 +47,7 @@ local_sql_na_warnings <- function(.env = parent.frame()) {
 }
 
 duckdb_query_fixture <- function(data, .env = parent.frame()) {
-  con <- nis_duckdb_connect()
+  con <- nis_duckdb_connect(config = list(threads = "1"))
   withr::defer(
     {
       if (DBI::dbIsValid(con)) DBI::dbDisconnect(con, shutdown = TRUE)

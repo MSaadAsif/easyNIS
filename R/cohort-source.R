@@ -13,28 +13,35 @@ nis_cohort_membership <- function(cohort, saved, call) {
 }
 
 nis_saved_cohort <- function(query, call) {
-  source <- nis_open_source_info(query)
-  definitions <- source$definitions
-  if (!length(definitions)) {
+  definition <- nis_open_source_info(query)$cohort
+  if (is.null(definition)) {
     return(NULL)
   }
-  if (length(definitions) != length(source$paths) || anyNA(definitions) || length(unique(definitions)) != 1L) {
+  if (is.na(definition)) {
     cli::cli_abort("Open a saved cohort separately from other datasets.", call = call)
   }
   if (!".in_cohort" %in% nis_names(query)) {
     cli::cli_abort("Keep the `.in_cohort` membership column in a saved cohort query.", call = call)
   }
-  definitions[[1L]]
+  definition
 }
 
-nis_cohort_definitions <- function(con, paths) {
+nis_open_cohort_definition <- function(con, paths) {
   # Group by path so duplicate footer entries cannot mask an unmarked part.
-  DBI::dbGetQuery(
+  markers <- DBI::dbGetQuery(
     con,
     paste0(
-      "SELECT CASE WHEN count(*) = 1 THEN first(value::VARCHAR) END AS definition FROM parquet_kv_metadata(",
+      "SELECT file_name, CASE WHEN count(*) = 1 THEN first(value::VARCHAR) END AS definition FROM parquet_kv_metadata(",
       nis_parquet_paths(con, paths),
       ") WHERE key = 'easyNIS_cohort'::BLOB GROUP BY file_name"
     )
-  )$definition
+  )
+  if (nrow(markers) == 0L) {
+    return(NULL)
+  }
+  definitions <- unique(markers$definition)
+  if (!setequal(markers$file_name, paths) || length(definitions) != 1L) {
+    return(NA_character_)
+  }
+  definitions[[1L]]
 }
