@@ -162,7 +162,7 @@ broom::tidy(fit, conf.int = TRUE)
 #>   term           estimate std.error statistic   p.value conf.low conf.high
 #>   <chr>             <dbl>     <dbl>     <dbl>     <dbl>    <dbl>     <dbl>
 #> 1 (Intercept)    5.66e+ 0     0.296  1.92e+ 1 6.04 e-13    5.04      6.29 
-#> 2 I(YEAR - 2019) 3.11e-16     0.229  1.36e-15 1.000e+ 0   -0.483     0.483
+#> 2 I(YEAR - 2019) 2.65e-16     0.229  1.16e-15 1.000e+ 0   -0.483     0.483
 ```
 
 The slope estimates the mean change in length of stay per calendar year
