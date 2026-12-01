@@ -91,11 +91,14 @@ nis_sample_design_fields <- function(data) {
 }
 
 nis_design_invalid_exprs <- function(data) {
-  invalid <- lapply(.nis_design_fields, function(field) {
-    valid <- nis_is_positive_finite_expr(data, field)
+  invalid <- lapply(nis_sample_valid_exprs(data), function(valid) {
     rlang::expr(!dplyr::coalesce(!!valid, FALSE))
   })
   rlang::set_names(invalid, unname(.nis_design_invalid_fields))
+}
+
+nis_sample_valid_exprs <- function(data) {
+  lapply(.nis_design_fields, nis_is_positive_finite_expr, data = data)
 }
 
 nis_sample_summary <- function(prepared, quarter_prototype) {

@@ -1,0 +1,3 @@
+- Companion joins now retain the membership of reopened saved cohorts and include companion files in the study's input dependencies.
+- Lazy survey degrees of freedom validate the original hospital roster when a domain filter is present.
+- Generated studies use shared disclosure decisions for tables, trend charts, and model publication. Procedure timing shares its slot layout and missing-day rules across R and DuckDB.

@@ -19,7 +19,7 @@ Rscript --vanilla .agents/skills/verify/drive.R open
 ```
 
 The driver installs the checkout into a fresh temporary library with
-`R CMD INSTALL`, verifies where the loaded namespace came from, and prints
+`R CMD INSTALL --no-help --no-html`, verifies where the loaded namespace came from, and prints
 `READY easyNIS` and dependency versions. Each invocation owns its R process,
 data, DuckDB connection, and temporary library, so runs can overlap. For the
 study, install Quarto on PATH and the optional R packages named in its feature

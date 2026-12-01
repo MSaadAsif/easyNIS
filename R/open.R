@@ -66,9 +66,9 @@ nis_open <- function(path, years = NULL, reader = c("duckdb", "arrow"), check_re
   # Check source columns before name normalization can add unrelated expressions.
   release <- if (check_release) nis_open_check_release(plan, dataset) else "skipped"
   paths <- unique(dataset$parts$path)
-  definitions <- nis_cohort_definitions(connection$con, paths)
+  cohort <- nis_open_cohort_definition(connection$con, paths)
   query <- plan$query
-  if (anyNA(definitions) || length(definitions) != length(paths)) {
+  if (is.null(cohort) || is.na(cohort)) {
     source_names <- unlist(lapply(plan$sources, nis_parquet_source_fields), use.names = FALSE)
     query <- nis_open_normalize_names(query, source_names)
   }
@@ -76,7 +76,7 @@ nis_open <- function(path, years = NULL, reader = c("duckdb", "arrow"), check_re
   if (reader == "duckdb") {
     nis_duckdb_set_collect_source(query)
   }
-  query$src$.easyNIS_source <- list(paths = paths, definitions = definitions, years = dataset$years, release = release)
+  query$src$.easyNIS_source <- list(paths = paths, cohort = cohort, years = dataset$years, release = release)
   owners <- Filter(Negate(is.null), lapply(plan$sources, `[[`, "owner"))
   result <- nis_duckdb_attach_finalizer(query, connection$release, owners)
   on.exit(NULL, add = FALSE)
@@ -89,6 +89,13 @@ nis_open_source_paths <- function(query) {
 
 nis_open_source_info <- function(query) {
   if (inherits(query, "tbl_sql")) query$src$.easyNIS_source
+}
+
+nis_open_add_dependencies <- function(query, paths) {
+  source <- nis_open_source_info(query)
+  source$paths <- c(source$paths, paths)
+  query$src$.easyNIS_source <- source
+  query
 }
 
 nis_open_normalize_names <- function(query, source_names) {

@@ -116,7 +116,9 @@ support <- easyNIS:::nis_study_report_support(
   records, report_variables, if (analysis$safe) exposure, disclosure_limit
 )
 pooled_mask <- support$pooled
-outcome_ok <- support$variables[intersect(c("DIED", "LOS", "cost_adj"), names(support$variables))]
+table_variables <- easyNIS:::nis_study_table_variables(
+  support, has_exposure_comparison, c("AGE", "FEMALE"), c("DIED", "LOS", "cost_adj")
+)
 study_header <- function(table) easyNIS:::nis_study_header(table, analysis)
 report <- easyNIS:::nis_study_reporting(opened, analysis_design, params$years)
 table_one <- outcome_table <- trend_estimates <- NULL
@@ -166,10 +168,9 @@ if (!has_cohort) {
   knitr::asis_output(
     "Table 1 is unavailable because the cohort has no rows in the survey design."
   )
-} else if (nzchar(pooled_mask) || (has_exposure_comparison && !support$by_arm)) {
+} else if (is.null(table_variables$baseline)) {
   knitr::asis_output("Table 1 is withheld under the study disclosure policy.")
 } else {
-  variables <- c("AGE", "FEMALE", names(outcome_ok)[outcome_ok])
   baseline_statistics <- list(
     gtsummary::all_continuous() ~ "{median} ({p25}, {p75}) [{N_nonmiss_unweighted}]",
     gtsummary::all_categorical() ~ "{n} ({p}%) [{n_unweighted}/{N_unweighted}]"
@@ -178,7 +179,7 @@ if (!has_cohort) {
     gtsummary::tbl_svysummary(
       analysis_design,
       by = dplyr::all_of(exposure),
-      include = dplyr::all_of(variables),
+      include = dplyr::all_of(table_variables$baseline),
       label = FEMALE ~ "Female",
       statistic = baseline_statistics,
       missing_stat = "{N_miss_unweighted}",
@@ -189,7 +190,7 @@ if (!has_cohort) {
   } else {
     gtsummary::tbl_svysummary(
       analysis_design,
-      include = dplyr::all_of(variables),
+      include = dplyr::all_of(table_variables$baseline),
       label = FEMALE ~ "Female",
       statistic = baseline_statistics,
       missing_stat = "{N_miss_unweighted}",
@@ -210,12 +211,12 @@ if (!has_cohort) {
   knitr::asis_output(
     "Outcome summaries are unavailable because the cohort has no rows in the survey design."
   )
-} else if (nzchar(pooled_mask) || !any(outcome_ok)) {
+} else if (!length(table_variables$outcomes)) {
   knitr::asis_output("Outcome summaries are withheld under the study disclosure policy.")
 } else {
   outcome_table <- gtsummary::tbl_svysummary(
     analysis_design,
-    include = dplyr::all_of(names(outcome_ok)[outcome_ok]),
+    include = dplyr::all_of(table_variables$outcomes),
     type = list(dplyr::any_of(c("LOS", "cost_adj")) ~ "continuous"),
     statistic = list(gtsummary::all_continuous() ~ "{mean} ({sd})")
   )
@@ -239,27 +240,8 @@ if (!has_cohort) {
   )
 } else {
 trend_estimates <- easyNIS:::nis_study_trend_estimates(analysis_design)
-trend <- dplyr::left_join(trend_estimates, support$by_year, by = "YEAR") |>
-  dplyr::rename(mortality_ok = DIED, los_ok = LOS)
-trend_masks <- easyNIS:::nis_study_trend_masks(trend)
-
-trend_long <- dplyr::bind_rows(
-  trend |>
-    dplyr::transmute(
-      YEAR, measure = "In-hospital mortality",
-      estimate = mortality, lower = mortality_low, upper = mortality_upp,
-      n = DIED_n,
-      visible = !nzchar(.env$trend_masks$mortality)
-    ),
-  trend |>
-    dplyr::transmute(
-      YEAR, measure = "Mean length of stay",
-      estimate = mean_los, lower = mean_los_low, upper = mean_los_upp,
-      n = LOS_n,
-      visible = !nzchar(.env$trend_masks$los)
-    )
-) |>
-  dplyr::filter(visible)
+published_trends <- easyNIS:::nis_study_publish_trends(trend_estimates, support$by_year)
+trend_long <- published_trends$chart
 
 if (nrow(trend_long)) print(ggplot2::ggplot(
   trend_long,
@@ -274,7 +256,7 @@ if (nrow(trend_long)) print(ggplot2::ggplot(
   ggplot2::labs(x = "Discharge year", y = "Survey estimate") +
   ggplot2::theme_minimal())
 
-render_table(easyNIS:::nis_study_trend_table(trend, trend_masks))
+render_table(published_trends$table)
 }
 ```
 
@@ -293,9 +275,6 @@ model_results <- purrr::map(seq_len(nrow(outcomes)), function(i) {
   current <- outcomes[i, ]
   outcome <- current$outcome[[1L]]
   formula <- formulas[[i]]
-  model_variables <- intersect(all.vars(formula), names(support$variables))
-  report_supported <- !nzchar(pooled_mask) &&
-    (!has_exposure_comparison || support$by_arm) && all(support$variables[model_variables])
   model_family <- switch(
     current$family[[1L]],
     quasibinomial = stats::quasibinomial(),
@@ -308,7 +287,8 @@ model_results <- purrr::map(seq_len(nrow(outcomes)), function(i) {
     outcome = outcome,
     exposure = exposure,
     disclosure_limit = disclosure_limit,
-    report_supported = report_supported
+    support = support,
+    comparison = has_exposure_comparison
   )
 })
 

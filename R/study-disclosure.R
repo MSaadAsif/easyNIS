@@ -125,6 +125,18 @@ nis_study_report_support <- function(data, variables, exposure, threshold) {
   )
 }
 
+# jarl-ignore unused_function: Called by the bundled Quarto study.
+nis_study_table_variables <- function(support, comparison, baseline, outcomes) {
+  if (nzchar(support$pooled)) {
+    return(list(baseline = NULL, outcomes = character()))
+  }
+  supported_outcomes <- intersect(outcomes, names(support$variables)[support$variables])
+  list(
+    baseline = if (!comparison || support$by_arm) c(baseline, supported_outcomes),
+    outcomes = supported_outcomes
+  )
+}
+
 nis_study_variable_support <- function(data, keys, variables, exposure, groups, arms, threshold) {
   variables <- intersect(variables, names(data))
   stats::setNames(
@@ -169,11 +181,8 @@ nis_study_complete_cases <- function(formula, data, exposure) {
   if (!all(c("YEAR", "HOSP_NIS", exposure) %in% names(data))) {
     return(NULL)
   }
-  frame <- tryCatch(
-    stats::model.frame(formula, data = data, na.action = stats::na.omit, drop.unused.levels = TRUE),
-    error = function(error) NULL
-  )
-  if (is.null(frame)) {
+  frame <- nis_study_model_frame(data, formula)
+  if (inherits(frame, "error")) {
     return(NULL)
   }
   rows <- match(rownames(frame), rownames(data))
@@ -191,8 +200,14 @@ nis_study_complete_cases <- function(formula, data, exposure) {
   list(frame = frame, data = data[rows, , drop = FALSE], response = response, rows = rows)
 }
 
-nis_study_model_disclosure <- function(formula, data, family, exposure, threshold) {
-  cases <- nis_study_complete_cases(formula, data, exposure)
+nis_study_model_disclosure <- function(
+  formula,
+  data,
+  family,
+  exposure,
+  threshold,
+  cases = nis_study_complete_cases(formula, data, exposure)
+) {
   # Different complete-case samples would introduce competing denominators.
   if (is.null(cases) || length(cases$rows) != nrow(data)) {
     return(FALSE)
@@ -236,19 +251,53 @@ nis_study_fit_report_model <- function(
   exposure,
   disclosure_limit,
   report_supported = TRUE,
-  ...
+  ...,
+  support = NULL,
+  comparison = FALSE
 ) {
-  status <- nis_study_model_input_status(design$variables, outcome, exposure)
+  data <- design$variables
+  status <- nis_study_model_input_status(data, outcome, exposure)
   if (!is.null(status)) {
     return(list(model = NULL, status = status, warnings = character()))
   }
-  if (
-    !report_supported ||
-      !nis_study_model_disclosure(formula, design$variables, family, exposure, disclosure_limit)
-  ) {
+  if (!report_supported || !nis_study_model_supported(formula, support, comparison)) {
     return(nis_study_withheld_model())
   }
-  nis_study_fit_model(formula, design, family, outcome = outcome, exposure = exposure, ...)
+  cases <- nis_study_complete_cases(formula, data, exposure)
+  if (!nis_study_model_disclosure(formula, data, family, exposure, disclosure_limit, cases)) {
+    return(nis_study_withheld_model())
+  }
+  nis_study_fit_supported_model(formula, design, family, cases, outcome, exposure, ...)
+}
+
+nis_study_model_supported <- function(formula, support, comparison) {
+  if (is.null(support)) {
+    return(TRUE)
+  }
+  variables <- intersect(all.vars(formula), names(support$variables))
+  !nzchar(support$pooled) && (!comparison || support$by_arm) && all(support$variables[variables])
+}
+
+nis_study_fit_supported_model <- function(formula, design, family, cases, outcome, exposure, ...) {
+  status <- nis_study_matrix_status(formula, cases$frame)$status
+  if (is.null(status)) {
+    status <- nis_study_variable_status(cases$frame, cases$response, outcome, exposure, " in the complete-case rows.")
+  }
+  if (!is.null(status)) {
+    return(list(model = NULL, status = status, warnings = character()))
+  }
+  result <- nis_study_fit_model(formula, design, family, ...)
+  fitted <- result$model$model
+  if (!is.null(result$model) && !nis_study_same_model_frame(fitted, cases$frame)) {
+    return(nis_study_withheld_model())
+  }
+  result
+}
+
+nis_study_same_model_frame <- function(fitted, expected) {
+  columns_match <- function(name) identical(fitted[[name]], expected[[name]])
+  identical(rownames(fitted), rownames(expected)) &&
+    all(vapply(names(expected), columns_match, logical(1)))
 }
 
 # jarl-ignore unused_function: Called by the bundled Quarto study.
@@ -293,6 +342,34 @@ nis_study_trend_masks <- function(trend) {
 }
 
 # jarl-ignore unused_function: Called by the bundled Quarto study.
+nis_study_publish_trends <- function(estimates, support) {
+  trend <- dplyr::left_join(estimates, support, by = "YEAR") |>
+    dplyr::rename(mortality_ok = "DIED", los_ok = "LOS")
+  masks <- nis_study_trend_masks(trend)
+  chart <- dplyr::bind_rows(
+    dplyr::tibble(
+      YEAR = trend$YEAR,
+      measure = "In-hospital mortality",
+      estimate = trend$mortality,
+      lower = trend$mortality_low,
+      upper = trend$mortality_upp,
+      n = trend$DIED_n,
+      visible = !nzchar(masks$mortality)
+    ),
+    dplyr::tibble(
+      YEAR = trend$YEAR,
+      measure = "Mean length of stay",
+      estimate = trend$mean_los,
+      lower = trend$mean_los_low,
+      upper = trend$mean_los_upp,
+      n = trend$LOS_n,
+      visible = !nzchar(masks$los)
+    )
+  ) |>
+    dplyr::filter(.data$visible)
+  list(table = nis_study_trend_table(trend, masks), chart = chart)
+}
+
 nis_study_trend_table <- function(trend, masks = nis_study_trend_masks(trend)) {
   display <- function(mask, value) ifelse(nzchar(mask), mask, value)
   dplyr::transmute(

@@ -47,7 +47,7 @@ nis_survey <- function(.data, weights = DISCWT) {
     nis_survey_unsupported("Saved cohorts")
   }
   query <- dplyr::ungroup(.data)
-  valid <- lapply(.nis_design_fields, nis_is_positive_finite_expr, data = query)
+  valid <- nis_sample_valid_exprs(query)
   query <- dplyr::filter(query, !!!valid)
   structure(
     list(query = query, weights = rlang::enquo(weights), domain = list()),
@@ -195,26 +195,22 @@ nis_survey_quos <- function(variables, formula) {
 #' @exportS3Method survey::degf
 degf.nis_survey <- function(design, ...) {
   nis_survey_no_dots(...)
-  if (!length(design$domain)) {
-    roster <- nis_survey_roster(design)
-    return(nrow(roster) - length(unique(roster$stratum)))
+  domain <- if (length(design$domain)) nis_survey_project(design, list())
+  roster <- nis_survey_roster(design, domain)
+  if (!is.null(domain)) {
+    roster <- roster[roster$inside, , drop = FALSE]
   }
-  query <- nis_survey_project(design, list())
-  keys <- paste(.nis_survey_keys, collapse = ", ")
-  psus <- nis_survey_get(
-    design,
-    sprintf(
-      "SELECT DISTINCT %s FROM %s WHERE inside",
-      keys,
-      nis_survey_sql(query)
-    )
-  )
-  nrow(psus) - nrow(unique(psus[.nis_stratum_fields]))
+  nrow(roster) - length(unique(roster$stratum))
 }
 
-nis_survey_roster <- function(design) {
+nis_survey_roster <- function(design, domain = NULL) {
   keys <- paste(.nis_survey_keys, collapse = ", ")
-  roster <- nis_survey_get(design, sprintf("SELECT DISTINCT %s FROM %s", keys, nis_survey_sql(design$query)))
+  sql <- if (is.null(domain)) {
+    sprintf("SELECT DISTINCT %s FROM %s", keys, nis_survey_sql(design$query))
+  } else {
+    sprintf("SELECT %s, bool_or(inside) AS inside FROM %s GROUP BY %s", keys, nis_survey_sql(domain), keys)
+  }
+  roster <- nis_survey_get(design, sql)
   nis_sample_check_roster(roster, rlang::current_call())
   nis_survey_roster_sizes(roster)
 }

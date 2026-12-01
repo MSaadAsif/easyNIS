@@ -79,7 +79,8 @@ install_verification_package <- function(source_dir, scratch, evidence, packages
   dependencies <- verification_dependencies(source_dir, packages)
   r <- file.path(R.home("bin"), "R")
   install_log <- file.path(evidence, "install.txt")
-  args <- c("CMD", "INSTALL", "--no-multiarch", "-l", shQuote(lib), shQuote(source_dir))
+  # The driver exercises installed functions. The package check builds help separately.
+  args <- c("CMD", "INSTALL", "--no-multiarch", "--no-help", "--no-html", "-l", shQuote(lib), shQuote(source_dir))
   cat("INSTALL ", paste(c(shQuote(r), args), collapse = " "), "\n", sep = "")
   status <- system2(r, args, stdout = install_log, stderr = install_log)
   if (status != 0L) stop("R CMD INSTALL failed. Read install.txt.")

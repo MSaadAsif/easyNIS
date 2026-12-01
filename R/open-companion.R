@@ -69,9 +69,7 @@ nis_join_companion <- function(.data, path, component, columns) {
   names(keys) <- core_keys[match(keys, required)]
   companion <- nis_companion_check_keys(.data, companion, keys, con)
   joined <- dplyr::left_join(.data, companion, by = keys, na_matches = "never")
-  source_info$paths <- c(source_info$paths, dataset$parts$path)
-  joined$src$.easyNIS_source <- source_info
-  joined
+  nis_open_add_dependencies(joined, dataset$parts$path)
 }
 
 nis_companion_fields <- function(requested, fields) {

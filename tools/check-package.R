@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 
-check_committed_package <- function() {
+check_committed_package <- function(full = FALSE) {
   commit <- system2("git", c("rev-parse", "--verify", "HEAD"), stdout = TRUE)
   if (length(commit) != 1L || !grepl("^[0-9a-f]{40,64}$", commit)) {
     stop("Could not identify the committed package source.")
@@ -30,7 +30,9 @@ check_committed_package <- function() {
   source <- file.path(scratch, "easyNIS")
   utils::unzip(archive, exdir = source)
   unlink(archive)
-  result <- devtools::check(pkg = source, document = FALSE, args = "--no-manual", error_on = "never")
+  # The source build already renders the shipped vignettes.
+  check_args <- c("--no-manual", if (!full) c("--no-vignettes", "--no-build-vignettes"))
+  result <- devtools::check(pkg = source, document = FALSE, args = check_args, error_on = "never")
   counts <- c(length(result$errors), length(result$warnings), length(result$notes))
   cat("CHECK_COUNTS", counts, "\n")
   as.integer(any(counts != 0L))
@@ -75,7 +77,7 @@ status <- if (length(args) == 0L) {
   check_committed_package()
 } else if (identical(args, "--full")) {
   Sys.setenv(EASYNIS_FULL_TESTS = "true")
-  check_committed_package()
+  check_committed_package(full = TRUE)
 } else if (identical(args, "--lint")) {
   check_lint()
 } else if (identical(args, "--complexity")) {

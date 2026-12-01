@@ -90,16 +90,19 @@ timing_flag_frame <- function(data, specs, name, relation, window, missing_day) 
 
 timing_flag_frame_system <- function(data, spec, name, relation, window, missing_day) {
   reserved <- c(nis_names(data), name)
-  slots <- timing_slot_fields(data, spec$layout, spec$rules, missing_day, reserved)
-  min_name <- nis_internal_names(data, c(reserved, names(slots$fields)), ".nis_timing_min_index_day")
-  earliest <- timing_index_day(slots$days, slots$index)
-  result <- timing_result(slots, rlang::sym(min_name), relation, window, missing_day)
+  slots <- timing_slots(data, spec$layout, reserved)
+  fields <- timing_slot_fields(data, spec, slots, missing_day)
+  index <- rlang::syms(slots$index)
+  outcome <- rlang::syms(slots$outcome)
+  days <- rlang::syms(slots$days)
+  earliest <- timing_index_day(days, index)
+  result <- timing_result(index, outcome, days, rlang::sym(slots$earliest), relation, window, missing_day)
   result <- nis_in_code_system(result, spec$eligibility)
   data |>
-    dplyr::mutate(!!!slots$fields) |>
-    dplyr::mutate(!!min_name := !!earliest) |>
+    dplyr::mutate(!!!fields) |>
+    dplyr::mutate(!!slots$earliest := !!earliest) |>
     dplyr::mutate(!!name := !!result) |>
-    dplyr::select(-dplyr::all_of(c(names(slots$fields), min_name)))
+    dplyr::select(-dplyr::all_of(unlist(slots, use.names = FALSE)))
 }
 
 timing_spec <- function(data, index_pr, outcome_pr, system, error_call) {
@@ -135,25 +138,27 @@ timing_validate_window <- function(relation, window, error_call) {
   }
 }
 
-timing_slot_fields <- function(data, layout, rules, missing_day, reserved) {
+timing_slots <- function(data, layout, reserved) {
   positions <- seq_along(layout$procedure)
-  candidates <- lapply(c("index", "outcome", "day"), function(field) {
-    paste0(".nis_timing_", field, "_", positions)
-  })
+  candidates <- list(
+    index = paste0(".nis_timing_index_", positions),
+    outcome = paste0(".nis_timing_outcome_", positions),
+    days = paste0(".nis_timing_day_", positions),
+    earliest = ".nis_timing_min_index_day"
+  )
   aliases <- nis_internal_names(data, reserved, unlist(candidates, use.names = FALSE))
-  matches <- lapply(rules, function(rule) {
-    lapply(layout$procedure, function(column) nis_code_match(rule, data, column))
+  utils::relist(aliases, candidates)
+}
+
+timing_slot_fields <- function(data, spec, slots, missing_day) {
+  matches <- lapply(spec$rules, function(rule) {
+    lapply(spec$layout$procedure, function(column) nis_code_match(rule, data, column))
   })
-  days <- lapply(layout$day, function(column) {
+  days <- lapply(spec$layout$day, function(column) {
     day <- nis_procedure_day(column, data)$usable
     if (missing_day == "assume_same_day") rlang::expr(dplyr::coalesce(!!day, 0)) else day
   })
-  list(
-    fields = stats::setNames(c(matches[[1L]], matches[[2L]], days), aliases),
-    index = rlang::syms(aliases[positions]),
-    outcome = rlang::syms(aliases[length(positions) + positions]),
-    days = rlang::syms(aliases[2L * length(positions) + positions])
-  )
+  stats::setNames(c(matches[[1L]], matches[[2L]], days), c(slots$index, slots$outcome, slots$days))
 }
 
 timing_index_day <- function(days, index_matches) {
@@ -167,46 +172,48 @@ timing_index_day <- function(days, index_matches) {
   rlang::expr(pmin(!!!candidates, na.rm = TRUE))
 }
 
-timing_result <- function(slots, index_day, relation, window, missing_day) {
-  checks <- Map(
+timing_result_conditions <- function(index, outcome, days, hits, missing_day, unknown_day) {
+  # A known hit wins. Otherwise an unknown day matters only when both procedures occur.
+  pending <- if (missing_day == "indeterminate") list(index, outcome, unknown_day(index, outcome, days))
+  list(hits = hits, pending = pending)
+}
+
+timing_result <- function(index, outcome, days, index_day, relation, window, missing_day) {
+  hits <- Map(
     function(day, matched) {
-      timing_relation_check(day, matched, index_day, relation, window)
+      comparison <- timing_relation_expr(day, index_day, relation, window)
+      rlang::expr(!!matched & !!comparison)
     },
-    slots$days,
-    slots$outcome
+    days,
+    outcome
   )
-  success <- timing_or_expr(checks)
-  if (missing_day != "indeterminate") {
+  unknown_day <- function(index, outcome, days) {
+    Map(function(i, o, day) rlang::expr((!!i | !!o) & is.na(!!day)), index, outcome, days)
+  }
+  conditions <- timing_result_conditions(index, outcome, days, hits, missing_day, unknown_day)
+  success <- timing_or_expr(conditions$hits)
+  if (is.null(conditions$pending)) {
     return(success)
   }
-  index_present <- timing_or_expr(slots$index)
-  outcome_present <- timing_or_expr(slots$outcome)
-  unknown <- Map(
-    function(day, index, outcome) rlang::expr((!!index | !!outcome) & is.na(!!day)),
-    slots$days,
-    slots$index,
-    slots$outcome
-  )
+  pending <- Reduce(function(x, y) rlang::expr(!!x & !!y), lapply(conditions$pending, timing_or_expr))
   rlang::expr(dplyr::case_when(
     !!success ~ TRUE,
-    !!index_present & !!outcome_present & !!timing_or_expr(unknown) ~ NA,
+    !!pending ~ NA,
     .default = FALSE
   ))
 }
 
-timing_relation_check <- function(outcome_day, matched, index_day, relation, window) {
-  comparison <- switch(
-    relation,
-    on_or_after = rlang::expr(!!outcome_day >= !!index_day),
-    after = rlang::expr(!!outcome_day > !!index_day),
-    before = rlang::expr(!!outcome_day < !!index_day),
-    same_day = rlang::expr(!!outcome_day == !!index_day),
-    within_days = rlang::expr(
+timing_relation_operator <- c(on_or_after = ">=", after = ">", before = "<", same_day = "=")
+
+timing_relation_expr <- function(outcome_day, index_day, relation, window) {
+  if (relation == "within_days") {
+    return(rlang::expr(
       !!outcome_day - !!index_day >= 0 &
         !!outcome_day - !!index_day <= !!window
-    )
-  )
-  rlang::expr(!!matched & !!comparison)
+    ))
+  }
+  operator <- timing_relation_operator[[relation]]
+  rlang::call2(if (operator == "=") "==" else operator, outcome_day, index_day)
 }
 
 timing_or_expr <- function(terms) {

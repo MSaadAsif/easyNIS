@@ -194,3 +194,47 @@ test_that("study model disclosure uses complete cases and categorical support be
     threshold
   ))
 })
+test_that("study publication withholds a fit on different discharges", {
+  records <- expand.grid(YEAR = 2020:2021, HOSP_NIS = 1:3, exposed = c(FALSE, TRUE), row = 1:12)
+  records$outcome <- records$row + records$HOSP_NIS
+  design <- survey::svydesign(ids = ~1, weights = rep(1, nrow(records)), data = records)
+  formula <- outcome ~ exposed + factor(YEAR)
+  family <- stats::gaussian()
+  published <- nis_study_fit_report_model(
+    formula,
+    design,
+    family,
+    outcome = "outcome",
+    exposure = "exposed",
+    disclosure_limit = 10L
+  )
+  expect_null(published$status)
+  expect_equal(stats::nobs(published$model), nrow(records))
+
+  singular <- nis_study_fit_report_model(
+    outcome ~ exposed + I(as.integer(exposed)),
+    design,
+    family,
+    outcome = "outcome",
+    exposure = "exposed",
+    disclosure_limit = 10L
+  )
+  expect_null(singular$model)
+  expect_type(singular$status, "character")
+  expect_match(singular$status, "rank-deficient")
+
+  subset_fit <- function(formula, design, family) {
+    survey::svyglm(formula, subset(design, row > 1L), family = family)
+  }
+  result <- nis_study_fit_report_model(
+    formula,
+    design,
+    family,
+    outcome = "outcome",
+    exposure = "exposed",
+    disclosure_limit = 10L,
+    fit = subset_fit
+  )
+  expect_null(result$model)
+  expect_match(result$status, "Withheld under the study disclosure policy")
+})
